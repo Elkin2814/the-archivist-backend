@@ -50,8 +50,7 @@ public class HaloLeaderboardHttpClient implements LeaderboardClientPort {
     @Override
     public List<LeaderboardEntry> fetchTopPlayers(UUID seasonId, UUID playlistId, int count) {
         if (apiKey == null || apiKey.isBlank()) {
-            throw new HaloApiUnavailableException(
-                    "La llave de la Halo API no está configurada (propiedad halo.api.key / variable HALO_API_KEY)");
+            throw HaloApiUnavailableException.noKey();
         }
 
         HaloLeaderboardResponse response;
@@ -70,7 +69,8 @@ public class HaloLeaderboardHttpClient implements LeaderboardClientPort {
             if (status == 404 || status == 400) return List.of();
             throw gate.unavailable(status, e);
         } catch (RestClientException e) {
-            throw new HaloApiUnavailableException("No se pudo contactar a la Halo API: " + e.getMessage(), e);
+            throw new HaloApiUnavailableException(HaloApiUnavailableException.Reason.NETWORK,
+                    "No se pudo contactar a la Halo API: " + e.getMessage(), e);
         }
 
         if (response == null || response.results() == null) return List.of();

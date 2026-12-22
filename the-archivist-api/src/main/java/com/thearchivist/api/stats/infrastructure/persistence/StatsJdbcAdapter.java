@@ -29,7 +29,7 @@ public class StatsJdbcAdapter implements StatsRepositoryPort {
     }
 
     /** Condiciones del filtro sobre la fila con alias {@code a}; los parámetros se enlazan con {@link #bind}. */
-    static String conditions(StatsFilter f) {
+    public static String conditions(StatsFilter f) {
         StringBuilder sb = new StringBuilder("a.match_seconds >= :minSeconds");
         if (f.playlistId() != null) sb.append(" AND a.playlist_id = :playlist");
         if (f.minDesignation() != null) sb.append(" AND a.csr_designation_before >= :minDesignation");
@@ -40,7 +40,7 @@ public class StatsJdbcAdapter implements StatsRepositoryPort {
         return sb.toString();
     }
 
-    private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec, StatsFilter f) {
+    public static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec, StatsFilter f) {
         spec = spec.param("minSeconds", f.minSeconds());
         if (f.playlistId() != null) spec = spec.param("playlist", f.playlistId());
         if (f.minDesignation() != null) spec = spec.param("minDesignation", f.minDesignation());

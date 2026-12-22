@@ -6,7 +6,8 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Permite que el frontend de React (Vite en :5173 por defecto) consulte esta API.
+ * Permite que el frontend de React (Vite en :5173 por defecto) consulte esta API. Las cuentas usan cookies, así que
+ * se permiten credenciales solo para los orígenes de {@code archivist.cors.allowed-origins} (nunca "*").
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
@@ -21,6 +22,9 @@ public class WebConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
                 .allowedOrigins(allowedOrigins)
-                .allowedMethods("GET", "OPTIONS");
+                .allowedMethods("GET", "POST", "PATCH", "DELETE", "OPTIONS")
+                .allowedHeaders("Content-Type", "Accept", "X-CSRF-Token")
+                .allowCredentials(true)
+                .maxAge(3600);
     }
 }

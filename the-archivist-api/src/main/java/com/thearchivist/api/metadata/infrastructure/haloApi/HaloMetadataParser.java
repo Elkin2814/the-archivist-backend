@@ -3,6 +3,8 @@ package com.thearchivist.api.metadata.infrastructure.haloApi;
 import com.thearchivist.api.metadata.domain.models.CsrDesignationInfo;
 import com.thearchivist.api.metadata.domain.models.LeaderMetadataInfo;
 import com.thearchivist.api.metadata.domain.models.MapInfo;
+import com.thearchivist.api.metadata.domain.models.NamedObject;
+import com.thearchivist.api.metadata.domain.models.ObjectKind;
 import com.thearchivist.api.metadata.domain.models.PlaylistInfo;
 import com.thearchivist.api.metadata.domain.models.SeasonInfo;
 
@@ -98,6 +100,59 @@ final class HaloMetadataParser {
     private static String imageUrl(Map<String, Object> block) {
         Object url = asMap(asMap(asMap(block.get("Image")).get("View")).get("Media")).get("MediaUrl");
         return url == null || url.toString().isBlank() ? null : url.toString();
+    }
+
+    /**
+     * Imagen de un poder, mejora u objeto: primero la ruta habitual (&lt;bloque&gt;.Image.View.Media.MediaUrl) y, si no hay,
+     * el primer "MediaUrl" que aparezca en cualquier parte del bloque (a veces cuelga de DisplayInfo), prefiriendo los que
+     * cuelgan de algo llamado Image/Icon.
+     */
+    static String findImageUrl(Map<String, Object> block) {
+        String standard = imageUrl(block);
+        if (standard != null) return standard;
+        String preferred = findMediaUrl(block, true, false, 0);
+        return preferred != null ? preferred : findMediaUrl(block, false, false, 0);
+    }
+
+    private static String findMediaUrl(Object node, boolean needImageAncestor, boolean underImage, int depth) {
+        if (depth > 10) return null;
+        if (node instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                if ("MediaUrl".equals(key) && entry.getValue() instanceof String url && !url.isBlank()
+                        && (underImage || !needImageAncestor)) {
+                    return url;
+                }
+                String lower = key.toLowerCase(java.util.Locale.ROOT);
+                boolean image = underImage || lower.contains("image") || lower.contains("icon");
+                String found = findMediaUrl(entry.getValue(), needImageAncestor, image, depth + 1);
+                if (found != null) return found;
+            }
+        } else if (node instanceof List<?> list) {
+            for (Object element : list) {
+                String found = findMediaUrl(element, needImageAncestor, underImage, depth + 1);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Poder, mejora u objeto del juego: View.&lt;HW2LeaderPower|HW2Tech|HW2Object&gt; trae ObjectTypeId (el mismo
+     * identificador que usan los eventos de partida) y el nombre en pantalla dentro de DisplayInfo.
+     */
+    static Optional<NamedObject> toNamedObject(Map<String, Object> item, ObjectKind kind) {
+        Map<String, Object> view = asMap(item.get("View"));
+        String blockName = switch (kind) {
+            case LEADER_POWER -> "HW2LeaderPower";
+            case TECH -> "HW2Tech";
+            case GAME_OBJECT -> "HW2Object";
+        };
+        Map<String, Object> block = asMap(view.get(blockName));
+        String key = text(block.get("ObjectTypeId"));
+        String name = displayName(view, block);
+        if (key == null || key.isBlank() || name == null || name.isBlank()) return Optional.empty();
+        return Optional.of(new NamedObject(kind, key.trim().toLowerCase(java.util.Locale.ROOT), name.trim(), findImageUrl(block)));
     }
 
     static Optional<LeaderMetadataInfo> toLeader(Map<String, Object> item) {

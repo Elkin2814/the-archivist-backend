@@ -77,8 +77,19 @@ public class LeaderboardJdbcAdapter implements LeaderboardRepositoryPort {
                                e.percent_to_next_tier,
                                (SELECT count(*) FROM the_archivist.player_matches pm
                                   JOIN the_archivist.players pl ON pl.id = pm.player_id
-                                WHERE lower(pl.gamer_tag) = lower(e.gamertag)) AS tracked
+                                WHERE lower(pl.gamer_tag) = lower(e.gamertag)) AS tracked,
+                               q.matches, q.wins, q.main_leader
                         FROM the_archivist.leaderboard_entries e
+                        LEFT JOIN LATERAL (
+                            SELECT count(*) FILTER (WHERE pm.outcome IN (1, 2)) AS matches,
+                                   count(*) FILTER (WHERE pm.outcome = 1) AS wins,
+                                   mode() WITHIN GROUP (ORDER BY pm.leader_id) AS main_leader
+                            FROM the_archivist.player_matches pm
+                            JOIN the_archivist.players pl ON pl.id = pm.player_id
+                            JOIN the_archivist.matches m ON m.match_id = pm.match_id
+                            WHERE lower(pl.gamer_tag) = lower(e.gamertag) AND m.playlist_id = e.playlist_id
+                              AND (m.result_status IS NULL OR m.result_status = 'VALID')
+                        ) q ON TRUE
                         LEFT JOIN the_archivist.csr_designations d ON d.designation_id = e.csr_designation
                         WHERE e.playlist_id = :playlist AND e.season_id = """ + LATEST_SEASON + """
 
@@ -90,7 +101,8 @@ public class LeaderboardJdbcAdapter implements LeaderboardRepositoryPort {
                         rs.getInt("rank"), rs.getString("gamertag"),
                         (Integer) rs.getObject("csr_designation"), rs.getString("designation_name"),
                         (Integer) rs.getObject("csr_tier"), (Integer) rs.getObject("csr"),
-                        (Integer) rs.getObject("percent_to_next_tier"), rs.getLong("tracked")))
+                        (Integer) rs.getObject("percent_to_next_tier"), rs.getLong("tracked"),
+                        rs.getLong("matches"), rs.getLong("wins"), (Integer) rs.getObject("main_leader")))
                 .list();
     }
 

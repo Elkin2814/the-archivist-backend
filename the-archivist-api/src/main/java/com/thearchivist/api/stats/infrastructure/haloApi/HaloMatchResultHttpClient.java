@@ -47,8 +47,7 @@ public class HaloMatchResultHttpClient implements MatchResultClientPort {
     @Override
     public MatchDetail fetchMatchResult(UUID matchId) {
         if (apiKey == null || apiKey.isBlank()) {
-            throw new HaloApiUnavailableException(
-                    "La llave de la Halo API no está configurada (propiedad halo.api.key / variable HALO_API_KEY)");
+            throw HaloApiUnavailableException.noKey();
         }
 
         HaloMatchDetailDTO response;
@@ -59,7 +58,8 @@ public class HaloMatchResultHttpClient implements MatchResultClientPort {
             if (status == 404) throw new MatchResultNotFoundException(matchId);
             throw gate.unavailable(status, e);
         } catch (RestClientException e) {
-            throw new HaloApiUnavailableException("No se pudo contactar a la Halo API: " + e.getMessage(), e);
+            throw new HaloApiUnavailableException(HaloApiUnavailableException.Reason.NETWORK,
+                    "No se pudo contactar a la Halo API: " + e.getMessage(), e);
         }
 
         if (response == null || response.players() == null || response.players().isEmpty()) {

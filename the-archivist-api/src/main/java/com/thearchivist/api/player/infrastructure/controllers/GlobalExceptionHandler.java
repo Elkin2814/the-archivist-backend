@@ -32,11 +32,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HaloApiUnavailableException.class)
     public ProblemDetail handleHaloUnavailable(HaloApiUnavailableException ex) {
         // El detalle técnico (llave inválida, límite, etc.) queda en el log, no en la respuesta.
-        log.error("Halo API no disponible: {}", ex.getMessage(), ex);
+        log.error("Halo API no disponible ({}): {}", ex.reason().code(), ex.getMessage(), ex);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.SERVICE_UNAVAILABLE,
                 "El servicio de datos de Halo no está disponible por ahora. Intenta de nuevo más tarde.");
         problem.setTitle("Halo API no disponible");
+        // Solo un código grueso (no_key, key_rejected, rate_limited, network, upstream): sirve para diagnosticar sin filtrar nada.
+        problem.setProperty("reason", ex.reason().code());
         return problem;
     }
 }

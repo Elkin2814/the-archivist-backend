@@ -18,3 +18,4 @@ buildNumber.properties
 
 # Security
 .env
+the-archivist-api/src/main/resources/application.properties

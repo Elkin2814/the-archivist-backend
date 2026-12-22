@@ -138,9 +138,11 @@ public class MatchAnalysisJdbcAdapter implements MatchAnalysisRepositoryPort {
     @Transactional(readOnly = true)
     public List<UUID> findMatchesPendingResult(int limit, int maxAttempts) {
         return jdbc.sql("""
-                        SELECT match_id FROM the_archivist.matches
-                        WHERE result_fetched_at IS NULL AND match_type = 3 AND result_attempts < :maxAttempts
-                        ORDER BY start_date DESC
+                        SELECT m.match_id FROM the_archivist.matches m
+                        WHERE m.result_fetched_at IS NULL AND m.match_type = 3 AND m.result_attempts < :maxAttempts
+                          AND NOT EXISTS (SELECT 1 FROM the_archivist.playlists pl
+                                          WHERE pl.playlist_id = m.playlist_id AND pl.is_pve)
+                        ORDER BY m.start_date DESC
                         LIMIT :limit
                         """)
                 .param("maxAttempts", maxAttempts)

@@ -3,6 +3,8 @@ package com.thearchivist.api.metadata.infrastructure.persistence;
 import com.thearchivist.api.metadata.domain.models.CsrDesignationInfo;
 import com.thearchivist.api.metadata.domain.models.LeaderMetadataInfo;
 import com.thearchivist.api.metadata.domain.models.MapInfo;
+import com.thearchivist.api.metadata.domain.models.NamedObject;
+import com.thearchivist.api.metadata.domain.models.ObjectKind;
 import com.thearchivist.api.metadata.domain.models.PlaylistInfo;
 import com.thearchivist.api.metadata.domain.models.SeasonInfo;
 import com.thearchivist.api.metadata.domain.ports.out.MetadataRepositoryPort;
@@ -13,7 +15,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -209,5 +214,78 @@ public class MetadataJdbcAdapter implements MetadataRepositoryPort {
                     return ts == null ? null : ts.toInstant();
                 })
                 .optional();
+    }
+
+    @Override
+    @Transactional
+    public void saveNamedObjects(ObjectKind kind, List<NamedObject> objects) {
+        for (NamedObject o : objects) {
+            jdbc.sql("""
+                    INSERT INTO the_archivist.object_names (kind, object_key, name, image_url, synced_at)
+                    VALUES (:kind, :key, :name, :image, now())
+                    ON CONFLICT (kind, object_key) DO UPDATE
+                    SET name = EXCLUDED.name, image_url = EXCLUDED.image_url, synced_at = now()
+                    """)
+                    .param("kind", kind.name())
+                    .param("key", o.key())
+                    .param("name", o.name())
+                    .param("image", o.imageUrl(), Types.VARCHAR)
+                    .update();
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, String> findNames(ObjectKind kind, Collection<String> lowerCaseKeys) {
+        Map<String, String> names = new HashMap<>();
+        if (lowerCaseKeys == null || lowerCaseKeys.isEmpty()) return names;
+        jdbc.sql("SELECT object_key, name FROM the_archivist.object_names WHERE kind = :kind AND object_key IN (:keys)")
+                .param("kind", kind.name())
+                .param("keys", lowerCaseKeys)
+                .query((rs, i) -> {
+                    names.put(rs.getString("object_key"), rs.getString("name"));
+                    return null;
+                })
+                .list();
+        return names;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, String> findImages(ObjectKind kind, Collection<String> lowerCaseKeys) {
+        Map<String, String> images = new HashMap<>();
+        if (lowerCaseKeys == null || lowerCaseKeys.isEmpty()) return images;
+        jdbc.sql("SELECT object_key, image_url FROM the_archivist.object_names "
+                        + "WHERE kind = :kind AND object_key IN (:keys) AND image_url IS NOT NULL AND image_url <> ''")
+                .param("kind", kind.name())
+                .param("keys", lowerCaseKeys)
+                .query((rs, i) -> {
+                    images.put(rs.getString("object_key"), rs.getString("image_url"));
+                    return null;
+                })
+                .list();
+        return images;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<NamesSync> lastNamesSync(ObjectKind kind) {
+        return jdbc.sql("SELECT attempted_at, item_count FROM the_archivist.object_names_sync WHERE kind = :kind")
+                .param("kind", kind.name())
+                .query((rs, i) -> new NamesSync(rs.getTimestamp("attempted_at").toInstant(), rs.getInt("item_count")))
+                .optional();
+    }
+
+    @Override
+    @Transactional
+    public void recordNamesSync(ObjectKind kind, int itemCount) {
+        jdbc.sql("""
+                INSERT INTO the_archivist.object_names_sync (kind, attempted_at, item_count)
+                VALUES (:kind, now(), :count)
+                ON CONFLICT (kind) DO UPDATE SET attempted_at = now(), item_count = EXCLUDED.item_count
+                """)
+                .param("kind", kind.name())
+                .param("count", itemCount)
+                .update();
     }
 }

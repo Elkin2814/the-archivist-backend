@@ -75,16 +75,43 @@ public class HaloApiGate {
      * Un 429 activa la pausa global para que ningún proceso siga insistiendo.
      */
     public HaloApiUnavailableException unavailable(int status, RestClientResponseException e) {
+        // Lo que la API dice (cuota agotada, llave suspendida, etc.) queda en el log: es lo que permite saber por qué falla.
+        log.warn("Halo API respondió HTTP {}{}: {}", status, retryAfterNote(e), bodySnippet(e));
         return switch (status) {
-            case 401, 403 -> new HaloApiUnavailableException(
+            case 401, 403 -> new HaloApiUnavailableException(HaloApiUnavailableException.Reason.KEY_REJECTED,
                     "La Halo API rechazó la llave (HTTP " + status + "). Revisa HALO_API_KEY", e);
             case 429 -> {
                 backoff(retryAfter(e));
-                yield new HaloApiUnavailableException("Se superó el límite de llamadas de la Halo API (HTTP 429)", e);
+                yield new HaloApiUnavailableException(HaloApiUnavailableException.Reason.RATE_LIMITED,
+                        "Se superó el límite de llamadas de la Halo API (HTTP 429)", e);
             }
             case 500, 502, 503, 504 -> new HaloApiTransientException("La Halo API respondió con HTTP " + status, e);
-            default -> new HaloApiUnavailableException("La Halo API respondió con HTTP " + status, e);
+            default -> new HaloApiUnavailableException(HaloApiUnavailableException.Reason.UPSTREAM,
+                    "La Halo API respondió con HTTP " + status, e);
         };
+    }
+
+    /** " (Retry-After: N s)" si la API lo manda; avisa cuando pide más de lo que este backend espera como máximo. */
+    private static String retryAfterNote(RestClientResponseException e) {
+        String header = e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst("Retry-After");
+        if (header == null || header.isBlank()) return "";
+        String note = " (Retry-After: " + header.trim();
+        try {
+            if (Long.parseLong(header.trim()) > MAX_BACKOFF.toSeconds()) {
+                note += "; el backend solo pausa " + MAX_BACKOFF.toSeconds() + " s, así que volverá a intentarlo antes";
+            }
+        } catch (NumberFormatException ignored) {
+            // fecha u otro formato: se muestra tal cual
+        }
+        return note + ")";
+    }
+
+    /** Primeros caracteres del cuerpo de la respuesta, en una línea. */
+    static String bodySnippet(RestClientResponseException e) {
+        String body = e.getResponseBodyAsString();
+        if (body == null || body.isBlank()) return "(sin cuerpo)";
+        String oneLine = body.replaceAll("\\s+", " ").trim();
+        return oneLine.length() > 200 ? oneLine.substring(0, 200) + "…" : oneLine;
     }
 
     static Duration retryAfter(RestClientResponseException e) {

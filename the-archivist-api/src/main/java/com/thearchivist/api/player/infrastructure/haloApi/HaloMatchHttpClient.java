@@ -57,8 +57,7 @@ public class HaloMatchHttpClient implements HaloMatchClientPort {
     @Override
     public HistoryPage fetchHistoryPage(String gamertag, int start, int count, boolean matchmakingOnly) {
         if (apiKey == null || apiKey.isBlank()) {
-            throw new HaloApiUnavailableException(
-                    "La llave de la Halo API no está configurada (propiedad halo.api.key / variable HALO_API_KEY)");
+            throw HaloApiUnavailableException.noKey();
         }
 
         int pageSize = Math.min(Math.max(count, 1), MAX_PAGE_SIZE);
@@ -70,7 +69,8 @@ public class HaloMatchHttpClient implements HaloMatchClientPort {
             if (status == 404) throw new PlayerNotFoundException(gamertag);
             throw gate.unavailable(status, e);
         } catch (RestClientException e) {
-            throw new HaloApiUnavailableException("No se pudo contactar a la Halo API: " + e.getMessage(), e);
+            throw new HaloApiUnavailableException(HaloApiUnavailableException.Reason.NETWORK,
+                    "No se pudo contactar a la Halo API: " + e.getMessage(), e);
         }
 
         if (response == null || response.results() == null) {

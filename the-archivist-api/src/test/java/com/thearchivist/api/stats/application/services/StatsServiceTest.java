@@ -134,6 +134,35 @@ class StatsServiceTest {
         assertEquals(Verdict.INSUFFICIENT_DATA, report.pairs().get(2).verdict());
     }
 
+    @Test
+    void cachedServiceHitsTheDatabaseOnlyOncePerQueryAndWarmUpFillsTheDefaults() {
+        int[] samples = {0};
+        StatsRepositoryPort counting = new StatsRepositoryPort() {
+            public StatsSample sample(StatsFilter f) { samples[0]++; return new StatsSample(10, 60, Instant.EPOCH, Instant.now()); }
+            public List<LeaderRow> leaderRows(StatsFilter f) { return List.of(); }
+            public List<PairRow> matchups(StatsFilter f, int leaderId) { return List.of(); }
+            public List<PairRow> synergies(StatsFilter f, int leaderId) { return List.of(); }
+            public List<BreakdownRow> breakdown(StatsFilter f, int leaderId, BreakdownDimension d) { return List.of(); }
+        };
+        CachedStatsService cached = new CachedStatsService(new StatsService(counting), 300, 100);
+
+        cached.matchups(FILTER, 1, 30);
+        cached.matchups(FILTER, 1, 30);
+        assertEquals(1, samples[0]);
+        cached.matchups(FILTER, 2, 30);                       // otro líder: otra consulta
+        cached.matchups(new StatsFilter(null, null, null, 3, null, null, 120), 1, 30);   // otro filtro: otra consulta
+        assertEquals(3, samples[0]);
+
+        // El precalentamiento deja listas las vistas por defecto: después, abrirlas no toca la base.
+        cached.warmUp();
+        int afterWarm = samples[0];
+        cached.leaders(FILTER, 30);
+        cached.breakdown(FILTER, 5, 30);
+        cached.matchups(FILTER, 5, 30);
+        cached.synergies(FILTER, 5, 30);
+        assertEquals(afterWarm, samples[0]);
+    }
+
     private static int indexOf(List<LeaderStat> list, int leaderId) {
         for (int i = 0; i < list.size(); i++) if (list.get(i).leaderId() == leaderId) return i;
         return -1;

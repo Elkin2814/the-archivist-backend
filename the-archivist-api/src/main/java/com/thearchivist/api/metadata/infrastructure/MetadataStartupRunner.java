@@ -20,13 +20,16 @@ public class MetadataStartupRunner implements ApplicationRunner {
     private final SyncMetadataUseCase syncMetadataUseCase;
     private final boolean enabled;
     private final int refreshDays;
+    private final boolean namesEnabled;
 
     public MetadataStartupRunner(SyncMetadataUseCase syncMetadataUseCase,
                                  @Value("${archivist.metadata.sync-on-startup:true}") boolean enabled,
-                                 @Value("${archivist.metadata.refresh-days:30}") int refreshDays) {
+                                 @Value("${archivist.metadata.refresh-days:30}") int refreshDays,
+                                 @Value("${archivist.metadata.names-on-startup:true}") boolean namesEnabled) {
         this.syncMetadataUseCase = syncMetadataUseCase;
         this.enabled = enabled;
         this.refreshDays = refreshDays;
+        this.namesEnabled = namesEnabled;
     }
 
     @Override
@@ -36,6 +39,19 @@ public class MetadataStartupRunner implements ApplicationRunner {
             syncMetadataUseCase.syncIfStale(refreshDays);
         } catch (RuntimeException e) {
             log.warn("No se pudo sincronizar la Metadata al arrancar: {}", e.getMessage());
+        }
+        if (namesEnabled) {
+            // Los nombres de poderes y objetos son muchas páginas (el gate las espacia): en segundo plano para no
+            // retrasar el arranque ni a los demás procesos.
+            Thread worker = new Thread(() -> {
+                try {
+                    syncMetadataUseCase.syncNamesIfStale(refreshDays);
+                } catch (RuntimeException e) {
+                    log.warn("No se pudieron sincronizar los nombres de poderes y objetos: {}", e.getMessage());
+                }
+            }, "metadata-names-sync");
+            worker.setDaemon(true); // el proyecto compila para Java 17: sin hilos virtuales
+            worker.start();
         }
     }
 }

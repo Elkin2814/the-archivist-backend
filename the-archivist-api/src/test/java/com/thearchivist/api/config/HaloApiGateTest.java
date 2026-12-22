@@ -68,6 +68,32 @@ class HaloApiGateTest {
     }
 
     @Test
+    void everyFailureCarriesAReasonSoItCanBeDiagnosedWithoutTheLog() {
+        HaloApiGate gate = new HaloApiGate(0);
+        assertEquals(HaloApiUnavailableException.Reason.KEY_REJECTED, gate.unavailable(401, http(401, null)).reason());
+        assertEquals(HaloApiUnavailableException.Reason.KEY_REJECTED, gate.unavailable(403, http(403, null)).reason());
+        assertEquals(HaloApiUnavailableException.Reason.RATE_LIMITED, gate.unavailable(429, http(429, "1")).reason());
+        assertEquals(HaloApiUnavailableException.Reason.UPSTREAM, gate.unavailable(503, http(503, null)).reason());
+        assertEquals(HaloApiUnavailableException.Reason.UPSTREAM, gate.unavailable(418, http(418, null)).reason());
+        assertEquals(HaloApiUnavailableException.Reason.NO_KEY, HaloApiUnavailableException.noKey().reason());
+        assertEquals("no_key", HaloApiUnavailableException.noKey().reason().code());
+        assertEquals(HaloApiUnavailableException.Reason.OTHER, new HaloApiUnavailableException("x").reason());
+    }
+
+    @Test
+    void theResponseBodyIsSummarisedInOneShortLineForTheLog() {
+        HttpHeaders headers = new HttpHeaders();
+        String text = "Out of call volume quota.\n   Quota will be replenished in 02:10:00. " + "x".repeat(400);
+        RestClientResponseException withBody = new RestClientResponseException("HTTP 429", 429, "x", headers,
+                text.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.UTF_8);
+        String snippet = HaloApiGate.bodySnippet(withBody);
+        assertTrue(snippet.startsWith("Out of call volume quota. Quota will be replenished in 02:10:00."), snippet);
+        assertFalse(snippet.contains("\n"));
+        assertTrue(snippet.length() <= 201, "largo " + snippet.length());
+        assertEquals("(sin cuerpo)", HaloApiGate.bodySnippet(http(500, null)));
+    }
+
+    @Test
     void serverErrorsAreTransientButKeyAndRateLimitErrorsAreNot() {
         HaloApiGate gate = new HaloApiGate(0);
         for (int status : new int[]{500, 502, 503, 504}) {

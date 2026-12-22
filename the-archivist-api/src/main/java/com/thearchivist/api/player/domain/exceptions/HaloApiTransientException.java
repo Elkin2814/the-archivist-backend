@@ -8,6 +8,6 @@ package com.thearchivist.api.player.domain.exceptions;
 public class HaloApiTransientException extends HaloApiUnavailableException {
 
     public HaloApiTransientException(String message, Throwable cause) {
-        super(message, cause);
+        super(Reason.UPSTREAM, message, cause);
     }
 }
