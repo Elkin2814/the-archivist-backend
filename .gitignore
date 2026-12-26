@@ -19,3 +19,6 @@ buildNumber.properties
 # Security
 .env
 the-archivist-api/src/main/resources/application.properties
+
+# Partidas reales de ejemplo: llevan gamertags
+the-archivist-api/event-samples/

@@ -1,5 +1,6 @@
 package com.thearchivist.api.stats.application.services;
 
+import com.thearchivist.api.config.ComputeGate;
 import com.thearchivist.api.config.TtlCache;
 import com.thearchivist.api.leader.domain.models.LeaderCatalog;
 import com.thearchivist.api.stats.domain.models.StatsFilter;
@@ -39,11 +40,13 @@ public class CachedStatsService implements GetStatsUseCase, StatsCacheUseCase {
 
     private final StatsService delegate;
     private final TtlCache<Key, Object> cache;
+    private final ComputeGate gate;
 
-    public CachedStatsService(StatsService delegate,
+    public CachedStatsService(StatsService delegate, ComputeGate gate,
                               @Value("${archivist.stats.cache.ttl-seconds:300}") long ttlSeconds,
                               @Value("${archivist.stats.cache.max-entries:2000}") int maxEntries) {
         this.delegate = delegate;
+        this.gate = gate;
         this.cache = new TtlCache<>(Duration.ofSeconds(Math.max(0, ttlSeconds)), maxEntries);
     }
 
@@ -99,6 +102,6 @@ public class CachedStatsService implements GetStatsUseCase, StatsCacheUseCase {
 
     @SuppressWarnings("unchecked")
     private <T> T cached(Key key, java.util.function.Supplier<T> loader) {
-        return (T) cache.get(key, (java.util.function.Supplier<Object>) loader);
+        return (T) cache.get(key, gate.guard((java.util.function.Supplier<Object>) loader));
     }
 }

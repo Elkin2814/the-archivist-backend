@@ -52,6 +52,16 @@ class HaloApiGateTest {
     }
 
     @Test
+    void aLongPauseFailsAtOnceInsteadOfMakingPeopleWait() {
+        HaloApiGate gate = new HaloApiGate(0);
+        gate.unavailable(429, http(429, "7200"));   // cuota agotada: la API pide dos horas
+        long start = System.nanoTime();
+        HaloApiUnavailableException e = org.junit.jupiter.api.Assertions.assertThrows(HaloApiUnavailableException.class, gate::acquire);
+        assertEquals(HaloApiUnavailableException.Reason.RATE_LIMITED, e.reason());
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 500);
+    }
+
+    @Test
     void retryAfterIsReadFromTheHeaderAndDefaultsWhenMissingOrInvalid() {
         assertEquals(Duration.ofSeconds(7), HaloApiGate.retryAfter(http(429, "7")));
         assertEquals(Duration.ofSeconds(15), HaloApiGate.retryAfter(http(429, null)));

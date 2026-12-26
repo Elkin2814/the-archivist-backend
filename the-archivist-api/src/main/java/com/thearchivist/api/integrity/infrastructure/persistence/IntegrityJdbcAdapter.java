@@ -5,6 +5,7 @@ import com.thearchivist.api.integrity.domain.models.IntegrityFlag;
 import com.thearchivist.api.integrity.domain.models.IntegrityOverview;
 import com.thearchivist.api.integrity.domain.models.MatchEventsAnalysis;
 import com.thearchivist.api.integrity.domain.models.MinuteSnapshot;
+import com.thearchivist.api.integrity.domain.models.PlayerItem;
 import com.thearchivist.api.integrity.domain.models.PowerCast;
 import com.thearchivist.api.integrity.domain.ports.out.IntegrityRepositoryPort;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -100,6 +101,70 @@ public class IntegrityJdbcAdapter implements IntegrityRepositoryPort {
                     + "severity, t_ms, observed, threshold, detail) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                     flags);
         }
+        saveItems(id, a.items());
+    }
+
+    /** Una fila por jugador con grupos de (objeto, cantidad, primero, segundo); ver V13. */
+    private void saveItems(UUID id, List<PlayerItem> items) {
+        template.update("DELETE FROM " + S + "match_player_items WHERE match_id = ?", id);
+        Map<String, Integer> ids = itemIds(items.stream().map(PlayerItem::itemKey).distinct().toList());
+        Map<Integer, List<Short>> rows = new TreeMap<>();
+        for (PlayerItem i : items) {
+            List<Short> row = rows.computeIfAbsent(i.playerIndex(), k -> new ArrayList<>());
+            row.add(ids.get(i.itemKey()).shortValue());
+            row.add(small(i.amount()));
+            row.add(small(i.firstMs() / 1000));
+            row.add(i.secondMs() == null ? -1 : small(i.secondMs() / 1000));
+        }
+        List<Object[]> batch = new ArrayList<>();
+        rows.forEach((player, row) -> batch.add(new Object[]{id, player, row.toArray(new Short[0])}));
+        if (!batch.isEmpty()) {
+            template.batchUpdate("INSERT INTO " + S + "match_player_items (match_id, player_index, items) VALUES (?,?,?)", batch);
+        }
+        template.update("UPDATE " + S + "match_event_fetch SET items_saved = TRUE WHERE match_id = ?", id);
+    }
+
+    private Map<String, Integer> itemIds(List<String> keys) {
+        Map<String, Integer> found = readItemIds(keys);
+        List<Object[]> missing = keys.stream().filter(k -> !found.containsKey(k)).map(k -> new Object[]{k}).toList();
+        if (missing.isEmpty()) return found;
+        template.batchUpdate("INSERT INTO " + S + "game_items (item_key) VALUES (?) ON CONFLICT (item_key) DO NOTHING", missing);
+        return readItemIds(keys);
+    }
+
+    private Map<String, Integer> readItemIds(List<String> keys) {
+        Map<String, Integer> out = new HashMap<>();
+        if (keys.isEmpty()) return out;
+        jdbc.sql("SELECT item_id, item_key FROM the_archivist.game_items WHERE item_key IN (:keys)")
+                .param("keys", keys)
+                .query(rs -> {
+                    out.put(rs.getString("item_key"), rs.getInt("item_id"));
+                });
+        return out;
+    }
+
+    private static short small(int v) {
+        return (short) Math.max(0, Math.min(Short.MAX_VALUE, v));
+    }
+
+    @Override
+    public List<UUID> findMatchesMissingItems(int limit, int days) {
+        return jdbc.sql("""
+                        SELECT f.match_id
+                        FROM the_archivist.match_event_fetch f JOIN the_archivist.matches m ON m.match_id = f.match_id
+                        WHERE f.status = 'OK' AND NOT f.items_saved AND m.start_date > now() - make_interval(days => :days)
+                        ORDER BY m.start_date DESC
+                        LIMIT :limit
+                        """)
+                .param("days", days)
+                .param("limit", limit)
+                .query((rs, i) -> rs.getObject(1, UUID.class))
+                .list();
+    }
+
+    @Override
+    public void skipItems(UUID matchId) {
+        template.update("UPDATE " + S + "match_event_fetch SET items_saved = TRUE WHERE match_id = ?", matchId);
     }
 
     @Override

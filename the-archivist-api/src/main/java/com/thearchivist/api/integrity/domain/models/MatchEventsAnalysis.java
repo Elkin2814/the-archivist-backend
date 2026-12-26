@@ -12,7 +12,8 @@ public record MatchEventsAnalysis(UUID matchId, boolean complete, int eventCount
                                   Map<Integer, List<MinuteSnapshot>> timelines,
                                   List<PowerCast> powerCasts,
                                   List<IntegrityFlag> flags,
-                                  Map<String, Integer> eventCounts) {
+                                  Map<String, Integer> eventCounts,
+                                  List<PlayerItem> items) {
 
     public boolean hasHeartbeats() {
         return timelines.values().stream().anyMatch(list -> list.stream().anyMatch(s -> s.supply() != null));

@@ -143,17 +143,32 @@ public class MetaStatsJdbcAdapter implements MetaStatsRepositoryPort {
     @Override
     @Transactional(readOnly = true)
     public List<MetaRows.PowerRow> powers(StatsFilter f, Integer leaderId) {
+        // Los niveles de un poder ("...1_MP", "...2_MP") se juntan en su familia (ver PowerKeys) y cada jugador cuenta una vez
+        // por partida. Las claves distintas se sacan saltando por el índice: son unas 200 entre millones de filas.
         JdbcClient.StatementSpec spec = bind(jdbc.sql("""
-                SELECT pw.power_key, a.leader_id, count(*) AS users, sum(pw.times_cast) AS casts,
-                       count(*) FILTER (WHERE a.won) AS wins
-                FROM %s a
-                JOIN the_archivist.match_participant_powers pw
-                  ON pw.match_id = a.match_id AND pw.player_index = a.player_index
-                WHERE pw.times_cast > 0 AND %s%s
-                GROUP BY pw.power_key, a.leader_id
+                WITH RECURSIVE keys AS (
+                    (SELECT power_key FROM the_archivist.match_participant_powers ORDER BY power_key LIMIT 1)
+                    UNION ALL
+                    SELECT (SELECT p.power_key FROM the_archivist.match_participant_powers p
+                            WHERE p.power_key > k.power_key ORDER BY p.power_key LIMIT 1)
+                    FROM keys k WHERE k.power_key IS NOT NULL
+                ), fam AS (
+                    SELECT power_key, regexp_replace(regexp_replace(lower(power_key), '_mp$', ''), '_?[0-9]+$', '') AS family
+                    FROM keys WHERE power_key IS NOT NULL
+                ), used AS (
+                    SELECT f.family, a.leader_id, a.match_id, a.player_index, sum(pw.times_cast) AS casts, bool_or(a.won) AS won
+                    FROM %s a
+                    JOIN the_archivist.match_participant_powers pw
+                      ON pw.match_id = a.match_id AND pw.player_index = a.player_index
+                    JOIN fam f ON f.power_key = pw.power_key
+                    WHERE pw.times_cast > 0 AND %s%s
+                    GROUP BY f.family, a.leader_id, a.match_id, a.player_index
+                )
+                SELECT family, leader_id, count(*) AS users, sum(casts) AS casts, count(*) FILTER (WHERE won) AS wins
+                FROM used GROUP BY family, leader_id
                 """.formatted(V, conditions(f), leaderId == null ? "" : " AND a.leader_id = :leaderId")), f);
         if (leaderId != null) spec = spec.param("leaderId", leaderId);
-        return spec.query((rs, i) -> new MetaRows.PowerRow(rs.getString("power_key"), rs.getInt("leader_id"),
+        return spec.query((rs, i) -> new MetaRows.PowerRow(rs.getString("family"), rs.getInt("leader_id"),
                         rs.getLong("users"), rs.getLong("casts"), rs.getLong("wins")))
                 .list();
     }

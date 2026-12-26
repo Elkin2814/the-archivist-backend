@@ -1,5 +1,6 @@
 package com.thearchivist.api.meta.application.services;
 
+import com.thearchivist.api.config.ComputeGate;
 import com.thearchivist.api.config.TtlCache;
 import com.thearchivist.api.leader.domain.enums.Faction;
 import com.thearchivist.api.leader.domain.models.LeaderCatalog;
@@ -10,6 +11,7 @@ import com.thearchivist.api.meta.domain.ports.in.MetaStatsUseCase;
 import com.thearchivist.api.meta.domain.ports.out.MetaStatsRepositoryPort;
 import com.thearchivist.api.metadata.domain.models.ObjectKind;
 import com.thearchivist.api.metadata.domain.ports.in.GetObjectNamesUseCase;
+import com.thearchivist.api.metadata.domain.services.PowerKeys;
 import com.thearchivist.api.stats.domain.models.StatsFilter;
 import com.thearchivist.api.stats.domain.models.WinRate;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,8 +25,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -46,11 +48,13 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
     private final MetaStatsRepositoryPort repository;
     private final GetObjectNamesUseCase objectNames;
     private final TtlCache<List<Object>, Object> cache;
+    private final ComputeGate gate;
 
-    public MetaStatsService(MetaStatsRepositoryPort repository, GetObjectNamesUseCase objectNames,
+    public MetaStatsService(MetaStatsRepositoryPort repository, GetObjectNamesUseCase objectNames, ComputeGate gate,
                             @Value("${archivist.stats.cache.ttl-seconds:300}") long ttlSeconds) {
         this.repository = repository;
         this.objectNames = objectNames;
+        this.gate = gate;
         this.cache = new TtlCache<>(Duration.ofSeconds(Math.max(0, ttlSeconds)), 500);
     }
 
@@ -98,8 +102,11 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
         return cached(() -> {
             Map<Integer, MetaRows.GroupLeaderRow> leaders = new HashMap<>();
             for (MetaRows.GroupLeaderRow r : repository.groupLeaders(filter, MetaDimension.ALL)) leaders.put(r.leaderId(), r);
-            List<MetaRows.PowerRow> rows = repository.powers(filter, leaderId);
-            List<String> keys = rows.stream().map(MetaRows.PowerRow::powerKey).distinct().toList();
+            // Fuera los efectos internos del juego (pulsos, bonificaciones): el jugador no los lanza.
+            List<MetaRows.PowerRow> rows = repository.powers(filter, leaderId).stream()
+                    .filter(r -> !PowerKeys.internal(r.powerKey())).toList();
+            List<String> keys = rows.stream().map(MetaRows.PowerRow::powerKey).distinct()
+                    .flatMap(k -> PowerKeys.lookup(k).stream()).toList();
             Map<String, String> names = objectNames.names(ObjectKind.LEADER_POWER, keys);
             Map<String, String> images = objectNames.images(ObjectKind.LEADER_POWER, keys);
 
@@ -107,10 +114,12 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
             for (MetaRows.PowerRow r : rows) {
                 MetaRows.GroupLeaderRow base = leaders.get(r.leaderId());
                 long leaderMatches = base == null ? 0 : base.matches();
+                // Poderes ajenos lanzados por casualidad (menos del 0,5 % de sus partidas): ruido, no parte del líder.
+                if (leaderMatches >= 1000 && r.users() * 200 < leaderMatches) continue;
                 double leaderRate = base == null ? 0 : new WinRate(base.matches(), base.wins()).ratePct();
                 Rate when = Rate.of(r.users(), r.wins(), minMatches);
-                String key = r.powerKey().toLowerCase(Locale.ROOT);
-                lines.add(new PowerLine(r.powerKey(), names.get(key), images.get(key), r.leaderId(), r.users(),
+                lines.add(new PowerLine(r.powerKey(), PowerKeys.withoutLevel(first(names, r.powerKey())), first(images, r.powerKey()),
+                        r.leaderId(), r.users(),
                         r.casts(), round1((double) r.casts() / Math.max(1, r.users())),
                         WinRate.pct(leaderMatches == 0 ? 0 : (double) r.users() / leaderMatches),
                         when, leaderRate, round1(when.winRate() - leaderRate)));
@@ -119,6 +128,11 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
                     .thenComparing(Comparator.comparingLong(PowerLine::users).reversed()));
             return new PowersReport(minMatches, lines);
         }, "powers", filter, leaderId, minMatches);
+    }
+
+    /** La Metadata nombra cada nivel de un poder: sirve el de cualquiera de ellos. */
+    private static String first(Map<String, String> byKey, String family) {
+        return PowerKeys.lookup(family).stream().map(byKey::get).filter(Objects::nonNull).findFirst().orElse(null);
     }
 
     @Override
@@ -277,6 +291,6 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
 
     @SuppressWarnings("unchecked")
     private <T> T cached(Supplier<T> loader, Object... key) {
-        return (T) cache.get(Arrays.asList(key), (Supplier<Object>) loader);
+        return (T) cache.get(Arrays.asList(key), gate.guard((Supplier<Object>) loader));
     }
 }

@@ -44,7 +44,7 @@ public class MetaStatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches) {
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches) {
         return meta.maps(filter(playlistId, minDesignation, maxDesignation, teamSize, gameMode, from, minSeconds),
                 minMatches);
     }
@@ -59,7 +59,7 @@ public class MetaStatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches) {
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches) {
         return meta.modes(filter(playlistId, minDesignation, maxDesignation, teamSize, gameMode, from, minSeconds),
                 minMatches);
     }
@@ -75,7 +75,7 @@ public class MetaStatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches) {
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches) {
         return meta.powers(filter(playlistId, minDesignation, maxDesignation, teamSize, gameMode, from, minSeconds),
                 leaderId, minMatches);
     }
@@ -90,7 +90,7 @@ public class MetaStatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches) {
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches) {
         return meta.synergy(filter(playlistId, minDesignation, maxDesignation, teamSize, gameMode, from, minSeconds),
                 minMatches);
     }

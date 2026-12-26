@@ -66,4 +66,16 @@ class HaloMetadataParserNamesTest {
         assertTrue(HaloMetadataParser.toNamedObject(item("HW2Object", "unsc_inf_marine", null), ObjectKind.GAME_OBJECT).isEmpty());
         assertTrue(HaloMetadataParser.toNamedObject(Map.of(), ObjectKind.TECH).isEmpty());
     }
+
+    /** Así llega un líder en la Metadata real: el número viene en "Id" (los mapas, en cambio, usan "ID"). */
+    @Test
+    void readsALeaderAsTheRealApiPublishesIt() {
+        Map<String, Object> block = Map.of("Id", 7, "Name", "Forge", "Faction", "UNSC",
+                "DisplayInfo", Map.of("View", Map.of("HW2LeaderDisplayInfo", Map.of("Name", "Sergeant Forge"))),
+                "Image", Map.of("View", Map.of("Media", Map.of("MediaUrl", "https://img/forge.png"))));
+        var leader = HaloMetadataParser.toLeader(Map.of("View", Map.of("HW2Leader", block))).orElseThrow();
+        assertEquals(7, leader.id());
+        assertEquals("Sergeant Forge", leader.name());
+        assertEquals("https://img/forge.png", leader.imageUrl());
+    }
 }

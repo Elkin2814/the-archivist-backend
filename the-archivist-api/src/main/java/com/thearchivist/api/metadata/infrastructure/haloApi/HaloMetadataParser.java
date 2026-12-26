@@ -160,7 +160,9 @@ final class HaloMetadataParser {
         Map<String, Object> block = asMap(view.get("HW2Leader"));
         Integer id;
         try {
-            id = Integer.valueOf(String.valueOf(block.get("ID")).trim());
+            // La API real lo publica como "Id"; se acepta también "ID", como en los mapas.
+            Object raw = block.get("Id") != null ? block.get("Id") : block.get("ID");
+            id = Integer.valueOf(String.valueOf(raw).trim());
         } catch (NumberFormatException e) {
             return Optional.empty();
         }

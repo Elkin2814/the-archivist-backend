@@ -1,5 +1,6 @@
 package com.thearchivist.api.stats.application.services;
 
+import com.thearchivist.api.config.ComputeGate;
 import com.thearchivist.api.stats.domain.enums.BreakdownDimension;
 import com.thearchivist.api.stats.domain.models.BreakdownRow;
 import com.thearchivist.api.stats.domain.models.LeaderRow;
@@ -144,7 +145,7 @@ class StatsServiceTest {
             public List<PairRow> synergies(StatsFilter f, int leaderId) { return List.of(); }
             public List<BreakdownRow> breakdown(StatsFilter f, int leaderId, BreakdownDimension d) { return List.of(); }
         };
-        CachedStatsService cached = new CachedStatsService(new StatsService(counting), 300, 100);
+        CachedStatsService cached = new CachedStatsService(new StatsService(counting), new ComputeGate(3, 8), 300, 100);
 
         cached.matchups(FILTER, 1, 30);
         cached.matchups(FILTER, 1, 30);

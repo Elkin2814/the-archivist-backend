@@ -20,6 +20,12 @@ public interface IntegrityRepositoryPort {
 
     void saveFetchFailure(UUID matchId, String status, String error);
 
+    /** Partidas de los últimos {@code days} días con eventos resumidos pero sin unidades ni edificios, las más recientes primero. */
+    List<UUID> findMatchesMissingItems(int limit, int days);
+
+    /** Marca que la partida ya no puede completarse (la API perdió sus eventos). No toca lo que ya estaba guardado. */
+    void skipItems(UUID matchId);
+
     /** Partida reciente de un gamertag (capa temporal): de aquí sale su índice de jugador. */
     record PlayerMatchRef(UUID matchId, int playerIndex, Integer leaderId, String mapId, Instant startDate,
                           Integer outcome, String eventsStatus) {

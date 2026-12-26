@@ -4,6 +4,7 @@ import com.thearchivist.api.integrity.domain.models.Detector;
 import com.thearchivist.api.integrity.domain.models.IntegrityFlag;
 import com.thearchivist.api.integrity.domain.models.MatchEventsAnalysis;
 import com.thearchivist.api.integrity.domain.models.MinuteSnapshot;
+import com.thearchivist.api.integrity.domain.models.PlayerItem;
 import com.thearchivist.api.integrity.domain.models.PowerCast;
 import tools.jackson.databind.JsonNode;
 
@@ -58,6 +59,7 @@ public final class MatchEventsAnalyzer {
         List<PowerCast> rawCasts = new ArrayList<>();
         List<IntegrityFlag> flags = new ArrayList<>();
         Map<String, Integer> counts = new TreeMap<>();
+        Map<String, List<Integer>> items = new TreeMap<>();   // "jugador|objeto" -> momentos
         int eventCount = 0;
 
         if (events.isArray()) {
@@ -71,6 +73,10 @@ public final class MatchEventsAnalyzer {
                     case "UnitTrained" -> {
                         Integer p = intOrNull(e, "PlayerIndex");
                         if (p != null) unitsTrained.computeIfAbsent(p, k -> new ArrayList<>()).add(t);
+                        if (bought(e)) addItem(items, p, text(e, "SquadId"), t);
+                    }
+                    case "BuildingConstructionQueued" -> {
+                        if (bought(e)) addItem(items, intOrNull(e, "PlayerIndex"), text(e, "BuildingId"), t);
                     }
                     case "LeaderPowerCast" -> {
                         Integer p = intOrNull(e, "PlayerIndex");
@@ -106,7 +112,33 @@ public final class MatchEventsAnalyzer {
                     unitsTrained.getOrDefault(p, List.of()),
                     casts.stream().filter(c -> c.playerIndex() == p).map(PowerCast::tMs).toList()));
         }
-        return new MatchEventsAnalysis(matchId, complete, eventCount, timelines, casts, dedupe(flags), counts);
+        return new MatchEventsAnalysis(matchId, complete, eventCount, timelines, casts, dedupe(flags), counts,
+                items(items));
+    }
+
+    /** Pagado por el jugador: ni lo que da el mapa, ni clones, ni lo que aparece gratis por un poder. */
+    private static boolean bought(JsonNode e) {
+        Integer supply = intOrNull(e, "SupplyCost");
+        Integer energy = intOrNull(e, "EnergyCost");
+        return !e.path("ProvidedByScenario").asBoolean(false) && !e.path("IsClone").asBoolean(false)
+                && (supply != null && supply > 0 || energy != null && energy > 0);
+    }
+
+    private static void addItem(Map<String, List<Integer>> items, Integer player, String key, int t) {
+        // El jugador 0 es el mapa (torres neutrales, puntos de control).
+        if (player == null || player <= 0 || key == null || key.isBlank() || key.length() > 96) return;
+        items.computeIfAbsent(player + "|" + key.trim().toLowerCase(java.util.Locale.ROOT), k -> new ArrayList<>()).add(t);
+    }
+
+    private static List<PlayerItem> items(Map<String, List<Integer>> items) {
+        List<PlayerItem> out = new ArrayList<>();
+        items.forEach((key, times) -> {
+            int bar = key.indexOf('|');
+            times.sort(Comparator.naturalOrder());
+            out.add(new PlayerItem(Integer.parseInt(key.substring(0, bar)), key.substring(bar + 1), times.size(),
+                    times.get(0), times.size() > 1 ? times.get(1) : null));
+        });
+        return out;
     }
 
     /** Un latido trae los recursos de todos los jugadores, como objeto {índice: {...}} o como lista con PlayerIndex. */

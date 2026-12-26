@@ -31,20 +31,30 @@ public class HaloApiGate {
     private static final Logger log = LoggerFactory.getLogger(HaloApiGate.class);
 
     private static final Duration DEFAULT_BACKOFF = Duration.ofSeconds(15);
-    private static final Duration MAX_BACKOFF = Duration.ofMinutes(2);
+    /** Tope de la pausa: si la API pide más (cuota agotada), se vuelve a probar cada tanto por si ya se renovó. */
+    private static final Duration MAX_BACKOFF = Duration.ofHours(6);
+    /** Con una pausa más larga que esto no se hace esperar a nadie: se responde de una vez que la API no está disponible. */
+    private static final Duration MAX_WAIT = Duration.ofSeconds(5);
 
     private final long minIntervalNanos;
     private final ReentrantLock lock = new ReentrantLock(true);
     private long nextAllowedNanos = System.nanoTime();
+    /** Hasta cuándo pidió esperar la API tras un 429. Aparte del ritmo normal para poder leerlo sin hacer fila. */
+    private volatile long pausedUntilNanos = System.nanoTime();
 
     public HaloApiGate(@Value("${halo.api.min-interval-ms:1200}") long minIntervalMs) {
         this.minIntervalNanos = TimeUnit.MILLISECONDS.toNanos(Math.max(0, minIntervalMs));
     }
 
-    /** Bloquea hasta que toque hacer la siguiente llamada a la Halo API. */
+    /**
+     * Bloquea hasta que toque hacer la siguiente llamada a la Halo API. Si la API pidió una pausa larga, falla enseguida:
+     * un visitante ve lo guardado (o el aviso) al instante y las tareas de fondo se detienen hasta su próximo ciclo.
+     */
     public void acquire() {
+        failIfPaused();
         lock.lock();
         try {
+            failIfPaused();   // pudo empezar una pausa mientras se hacía la fila
             long wait = nextAllowedNanos - System.nanoTime();
             if (wait > 0) {
                 TimeUnit.NANOSECONDS.sleep(wait);
@@ -58,12 +68,21 @@ public class HaloApiGate {
         }
     }
 
+    private void failIfPaused() {
+        long left = pausedUntilNanos - System.nanoTime();
+        if (left > MAX_WAIT.toNanos()) {
+            throw new HaloApiUnavailableException(HaloApiUnavailableException.Reason.RATE_LIMITED,
+                    "La Halo API pidió esperar; faltan " + TimeUnit.NANOSECONDS.toSeconds(left) + " s", null);
+        }
+    }
+
     /** Impide nuevas llamadas durante {@code duration} (por ejemplo tras un 429). */
     public void backoff(Duration duration) {
         Duration bounded = duration.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : duration;
         lock.lock();
         try {
             nextAllowedNanos = Math.max(nextAllowedNanos, System.nanoTime() + bounded.toNanos());
+            pausedUntilNanos = Math.max(pausedUntilNanos, nextAllowedNanos);
         } finally {
             lock.unlock();
         }
@@ -98,7 +117,7 @@ public class HaloApiGate {
         String note = " (Retry-After: " + header.trim();
         try {
             if (Long.parseLong(header.trim()) > MAX_BACKOFF.toSeconds()) {
-                note += "; el backend solo pausa " + MAX_BACKOFF.toSeconds() + " s, así que volverá a intentarlo antes";
+                note += "; se volverá a probar en " + MAX_BACKOFF.toHours() + " h";
             }
         } catch (NumberFormatException ignored) {
             // fecha u otro formato: se muestra tal cual

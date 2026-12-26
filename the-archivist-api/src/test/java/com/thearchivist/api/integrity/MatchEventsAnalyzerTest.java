@@ -101,4 +101,30 @@ class MatchEventsAnalyzerTest {
         assertEquals(1, a.eventCounts().get("SomethingNew"));
         assertTrue(a.hasHeartbeats());
     }
+
+    @Test
+    void keepsWhatWasBoughtAndIgnoresWhatWasFree() {
+        String json = "{\"IsCompleteSetOfEvents\":true,\"GameEvents\":["
+                + unit(1, "unsc_inf_generic_marine", 0, 150, true) + ","              // la da el mapa
+                + unit(1, "unsc_inf_generic_marine", 40_000, 150, false) + ","
+                + unit(1, "UNSC_inf_generic_marine", 95_000, 150, false) + ","
+                + unit(1, "pow_gp_scatterbombDummy_01", 99_000, 0, false) + ","       // efecto de un poder
+                + unit(0, "for_inf_sentinel", 50_000, 100, false) + ","               // el mapa
+                + "{\"EventName\":\"BuildingConstructionQueued\",\"TimeSinceStartMilliseconds\":300500,\"PlayerIndex\":2,"
+                + "\"BuildingId\":\"cov_bldg_builder_01\",\"SupplyCost\":500,\"EnergyCost\":200,\"ProvidedByScenario\":false}]}";
+        var items = analyze(json).items();
+        assertEquals(2, items.size());
+        var marines = items.get(0);
+        assertEquals("unsc_inf_generic_marine", marines.itemKey());
+        assertEquals(2, marines.amount());
+        assertEquals(40_000, marines.firstMs());
+        assertEquals(95_000, marines.secondMs());
+        assertEquals("cov_bldg_builder_01", items.get(1).itemKey());
+        assertNull(items.get(1).secondMs());
+    }
+
+    private static String unit(int player, String squad, int t, int supply, boolean free) {
+        return "{\"EventName\":\"UnitTrained\",\"TimeSinceStartMilliseconds\":" + t + ",\"PlayerIndex\":" + player + ",\"SquadId\":\"" + squad
+                + "\",\"SupplyCost\":" + supply + ",\"EnergyCost\":0,\"IsClone\":false,\"ProvidedByScenario\":" + free + "}";
+    }
 }

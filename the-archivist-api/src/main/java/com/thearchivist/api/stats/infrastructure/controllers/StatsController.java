@@ -54,7 +54,7 @@ public class StatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches,
             @RequestParam(defaultValue = "es") String lang) {
 
         Language language = Language.fromCode(lang);
@@ -83,7 +83,7 @@ public class StatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches,
             @RequestParam(defaultValue = "es") String lang) {
 
         Language language = Language.fromCode(lang);
@@ -102,7 +102,7 @@ public class StatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches,
             @RequestParam(defaultValue = "es") String lang) {
 
         Language language = Language.fromCode(lang);
@@ -124,7 +124,7 @@ public class StatsController {
             @RequestParam(required = false) @Min(0) Integer gameMode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(defaultValue = "" + StatsFilter.DEFAULT_MIN_SECONDS) @Min(0) int minSeconds,
-            @RequestParam(defaultValue = "30") @Min(1) long minMatches,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(1000) long minMatches,
             @RequestParam(defaultValue = "es") String lang) {
 
         Language language = Language.fromCode(lang);

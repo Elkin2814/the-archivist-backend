@@ -1,5 +1,6 @@
 package com.thearchivist.api.meta;
 
+import com.thearchivist.api.config.ComputeGate;
 import com.thearchivist.api.meta.application.services.MetaStatsService;
 import com.thearchivist.api.meta.domain.models.MetaDimension;
 import com.thearchivist.api.meta.domain.models.MetaRows;
@@ -74,7 +75,7 @@ class MetaStatsServiceTest {
     };
 
     private final FakeRepo repo = new FakeRepo();
-    private final MetaStatsService service = new MetaStatsService(repo, NAMES, 300);
+    private final MetaStatsService service = new MetaStatsService(repo, NAMES, new ComputeGate(3, 8), 300);
 
     @Test
     void mapasDeMasAMenosConMejoresLideresConfiables() {

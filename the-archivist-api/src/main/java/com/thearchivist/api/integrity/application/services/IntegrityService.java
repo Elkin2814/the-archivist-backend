@@ -13,10 +13,12 @@ import com.thearchivist.api.integrity.domain.models.PlayerIntegrityReport.Metric
 import com.thearchivist.api.integrity.domain.models.PlayerIntegrityReport.Point;
 import com.thearchivist.api.integrity.domain.models.PowerCast;
 import com.thearchivist.api.integrity.domain.ports.in.IntegrityUseCase;
+import com.thearchivist.api.integrity.domain.ports.in.ItemsBackfillUseCase;
 import com.thearchivist.api.integrity.domain.ports.out.IntegrityRepositoryPort;
 import com.thearchivist.api.integrity.domain.ports.out.IntegrityRepositoryPort.PlayerMatchRef;
 import com.thearchivist.api.integrity.domain.ports.out.MatchEventsClientPort;
 import com.thearchivist.api.integrity.domain.services.MatchEventsAnalyzer;
+import com.thearchivist.api.metadata.domain.services.PowerKeys;
 import com.thearchivist.api.player.domain.exceptions.HaloApiTransientException;
 import com.thearchivist.api.player.domain.exceptions.HaloApiUnavailableException;
 import com.thearchivist.api.player.domain.ports.in.GetPlayerHistoryUseCase;
@@ -49,7 +51,7 @@ import java.util.function.Function;
  * Nada de esto es una prueba: es una señal para que la gente decida si quiere jugar esa partida.
  */
 @Service
-public class IntegrityService implements IntegrityUseCase {
+public class IntegrityService implements IntegrityUseCase, ItemsBackfillUseCase {
 
     private static final Logger log = LoggerFactory.getLogger(IntegrityService.class);
 
@@ -127,6 +129,34 @@ public class IntegrityService implements IntegrityUseCase {
             }
         }
         return new IngestReport(attempted, ok, partial, unavailable, failed, flagged, stopped);
+    }
+
+    /** Partidas más antiguas que esto no se vuelven a pedir: casi no aportan y gastan la cuota de la llave. */
+    private static final int BACKFILL_DAYS = 365;
+
+    @Override
+    public int backfillItems(int maxMatches) {
+        int saved = 0;
+        for (UUID matchId : repository.findMatchesMissingItems(maxMatches, BACKFILL_DAYS)) {
+            try {
+                Optional<MatchEventsClientPort.FetchedEvents> fetched = client.fetchEvents(matchId);
+                MatchEventsAnalysis analysis = fetched.map(f -> MatchEventsAnalyzer.analyze(matchId, f.root())).orElse(null);
+                // Solo se reemplaza lo guardado por algo igual de completo; si la API ya perdió eventos, se deja como está.
+                if (analysis != null && analysis.complete() && analysis.hasHeartbeats()) {
+                    repository.saveAnalysis(analysis, "OK", fetched.get().bytes());
+                    saved++;
+                } else {
+                    repository.skipItems(matchId);
+                }
+            } catch (HaloApiUnavailableException e) {
+                log.warn("Unidades de partidas antiguas: la Halo API no responde, se sigue en el próximo ciclo: {}", e.getMessage());
+                break;
+            } catch (RuntimeException e) {
+                repository.skipItems(matchId);
+                log.warn("Unidades de {}: no se pudieron procesar: {}", matchId, e.getMessage());
+            }
+        }
+        return saved;
     }
 
     /** Pide y guarda los eventos de una partida. Devuelve OK, PARTIAL o UNAVAILABLE. */
@@ -271,6 +301,8 @@ public class IntegrityService implements IntegrityUseCase {
         Map<String, Integer> lastCast = new HashMap<>();
         Set<String> already = new HashSet<>();
         for (PowerCast c : repository.findCasts(ref.matchId(), ref.playerIndex())) {
+            // Un efecto interno lo dispara el juego, no el jugador: que se repita rápido no dice nada de él.
+            if (PowerKeys.internal(PowerKeys.family(c.powerKey()))) continue;
             Integer previous = lastCast.put(c.powerKey(), c.tMs());
             Double fastest = p01.get(c.powerKey());
             if (previous == null || fastest == null || already.contains(c.powerKey())) continue;

@@ -1,5 +1,6 @@
 package com.thearchivist.api.player.application.services;
 
+import com.thearchivist.api.config.TtlCache;
 import com.thearchivist.api.player.domain.exceptions.PlayerNotFoundException;
 import com.thearchivist.api.player.domain.models.Player;
 import com.thearchivist.api.player.domain.models.PlayerClassification;
@@ -19,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class GetPlayerClassificationService implements GetPlayerClassificationUseCase {
@@ -33,6 +35,8 @@ public class GetPlayerClassificationService implements GetPlayerClassificationUs
     private final PlayerRepositoryPort players;
     private final PlayerClassificationPort classification;
     private final Duration percentileWindow;
+    /** Un minuto, igual que el resumen: el percentil recorre toda la base y la pestaña lo pide en cada visita. */
+    private final TtlCache<String, PlayerClassification> cache = new TtlCache<>(Duration.ofMinutes(1), 1_000);
 
     public GetPlayerClassificationService(GetPlayerHistoryUseCase history,
                                           PlayerRepositoryPort players,
@@ -47,6 +51,10 @@ public class GetPlayerClassificationService implements GetPlayerClassificationUs
     @Override
     public PlayerClassification execute(String gamertag) {
         String tag = gamertag.trim();
+        return cache.get(tag.toLowerCase(Locale.ROOT), () -> calculate(tag));
+    }
+
+    private PlayerClassification calculate(String tag) {
         // Misma sincronización que el resumen: si el jugador no está o está desactualizado, se trae de la API.
         history.execute(tag, 0, 1);
         Player player = players.findByGamertag(tag).orElseThrow(() -> new PlayerNotFoundException(tag));
