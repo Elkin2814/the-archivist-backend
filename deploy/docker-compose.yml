@@ -34,6 +34,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    # Docker da solo 64 MB de memoria compartida por defecto; las consultas grandes en paralelo de Postgres la usan
+    # y fallan con "could not resize shared memory segment". 512 MB es un techo, no se reserva de antemano.
+    shm_size: 512mb
     mem_limit: 1500m
     logging: *logging
 
