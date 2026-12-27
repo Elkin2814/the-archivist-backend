@@ -1,0 +1,12 @@
+# Nada de esto debe entrar a la imagen. Lo más importante: .env (contiene tus claves).
+.env
+.env.*
+target/
+.git/
+.idea/
+.vscode/
+event-samples/
+*.md
+HELP.md
+Dockerfile
+.dockerignore

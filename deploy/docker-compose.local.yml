@@ -1,0 +1,24 @@
+# Solo para PROBAR en tu PC con Docker Desktop: construye las imágenes desde tus carpetas (en vez de bajarlas)
+# y apaga las tareas que llaman a la Halo API. Uso (desde esta carpeta):
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+# y abre http://localhost:8088
+services:
+  backend:
+    build: ../the-archivist-api
+    environment:
+      ARCHIVIST_COOKIE_SECURE: "false"
+      ARCHIVIST_WEB_URL: http://localhost:8088
+      CORS_ALLOWED_ORIGINS: http://localhost:8088
+      AI_TRAINING: "false"
+      ARCHIVIST_INGESTION_ENABLED: "false"
+      ARCHIVIST_CRAWL_ENABLED: "false"
+      ARCHIVIST_EVENTS_ENABLED: "false"
+      ARCHIVIST_METADATA_SYNC_ON_STARTUP: "false"
+  web:
+    build:
+      context: ../../the-archivist-frontend
+    environment:
+      # En el PC no hay dominio ni HTTPS: Caddy escucha en el puerto 80 sin pedir certificados.
+      SITE_ADDRESS: ":80"
+    ports: !override
+      - "8088:80"

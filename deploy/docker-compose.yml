@@ -1,0 +1,97 @@
+# Producción (VPS): Caddy + backend + Postgres. Solo Caddy publica puertos (80/443); backend y base de datos
+# quedan en la red interna de Docker, inaccesibles desde internet.
+# Las variables se leen del archivo ".env" que está junto a este (copia ".env.example" y rellénalo).
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: the_archivist
+      POSTGRES_USER: ${DB_USERNAME:-archivist}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en el archivo .env}
+    # Ajustes pensados para un servidor de ~3,3 GB de RAM compartido con el backend.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - max_connections=50
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1500m
+    logging: *logging
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/elkin2814/the-archivist-api:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/the_archivist
+      DB_USERNAME: ${DB_USERNAME:-archivist}
+      DB_PASSWORD: ${DB_PASSWORD}
+      HALO_API_KEY: ${HALO_API_KEY:?Falta HALO_API_KEY en el archivo .env}
+      # Detrás de Caddy: "native" para ver la IP real de cada visitante (nunca "framework").
+      FORWARD_HEADERS: native
+      ARCHIVIST_COOKIE_SECURE: "true"
+      ARCHIVIST_WEB_URL: ${ARCHIVIST_WEB_URL}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      BILLING_PROVIDER: none
+      AI_TRAINING: ${AI_TRAINING:-true}
+      ITEMS_BACKFILL: ${ITEMS_BACKFILL:-true}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 900m
+    logging: *logging
+
+  web:
+    image: ${FRONTEND_IMAGE:-ghcr.io/elkin2814/the-archivist-web:latest}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      BACKEND_UPSTREAM: backend:8080
+    volumes:
+      # Aquí guarda Caddy los certificados HTTPS. Si se pierde, los pide de nuevo (y Let's Encrypt limita cuántas veces).
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

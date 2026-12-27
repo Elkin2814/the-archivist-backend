@@ -1,0 +1,77 @@
+name: Backend (tests y publicar imagen)
+
+# Cuándo corre: al subir a main, en cada Pull Request (solo tests) y a mano desde la pestaña Actions.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------- 1) Tests ----------
+  test:
+    runs-on: ubuntu-latest
+    # Postgres temporal solo para los tests (el test "contextLoads" levanta toda la aplicación).
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: the_archivist
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U postgres -d the_archivist"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    defaults:
+      run:
+        working-directory: the-archivist-api
+    # Datos falsos y tareas apagadas: los tests nunca llaman a la Halo API ni usan llaves reales.
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/the_archivist
+      DB_USERNAME: postgres
+      DB_PASSWORD: ci-test
+      HALO_API_KEY: ci-no-real
+      AI_TRAINING: "false"
+      ARCHIVIST_INGESTION_ENABLED: "false"
+      ARCHIVIST_CRAWL_ENABLED: "false"
+      ARCHIVIST_EVENTS_ENABLED: "false"
+      ARCHIVIST_METADATA_SYNC_ON_STARTUP: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - run: chmod +x mvnw && ./mvnw -B verify
+
+  # ---------- 2) Construir la imagen y subirla a GHCR (solo al subir a main) ----------
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # permite subir la imagen al registro de GitHub con el token automático (sin secretos tuyos)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: the-archivist-api
+          push: true
+          # "latest" es la que baja el servidor; el SHA permite volver a una versión anterior.
+          tags: |
+            ghcr.io/elkin2814/the-archivist-api:latest
+            ghcr.io/elkin2814/the-archivist-api:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
