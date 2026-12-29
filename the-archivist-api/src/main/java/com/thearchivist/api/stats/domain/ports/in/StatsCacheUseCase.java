@@ -3,9 +3,9 @@ package com.thearchivist.api.stats.domain.ports.in;
 /** Mantenimiento de la caché de estadísticas de líderes. */
 public interface StatsCacheUseCase {
 
-    /** Calcula de antemano las vistas por defecto de los 16 líderes, para que la primera visita no espere. */
+    /**
+     * Deja listas las vistas por defecto de los líderes sin hacer esperar a nadie: usa lo guardado y apunta lo que falte para
+     * calcularlo de fondo. Llamarlo de nuevo las marca como en uso, así se siguen actualizando.
+     */
     void warmUp();
-
-    /** Recalcula lo que se consultó hace poco y está por vencer. Devuelve cuántas entradas refrescó. */
-    int refreshHot();
 }

@@ -8,9 +8,14 @@ import com.thearchivist.api.meta.domain.ports.in.MetaStatsUseCase;
 import com.thearchivist.api.meta.domain.ports.out.MetaStatsRepositoryPort;
 import com.thearchivist.api.metadata.domain.models.ObjectKind;
 import com.thearchivist.api.metadata.domain.ports.in.GetObjectNamesUseCase;
+import com.thearchivist.api.snapshot.InMemorySnapshotStore;
+import com.thearchivist.api.snapshot.application.SnapshotCache;
 import com.thearchivist.api.stats.domain.models.StatsFilter;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -75,7 +80,9 @@ class MetaStatsServiceTest {
     };
 
     private final FakeRepo repo = new FakeRepo();
-    private final MetaStatsService service = new MetaStatsService(repo, NAMES, new ComputeGate(3, 8), 300);
+    private final MetaStatsService service = new MetaStatsService(repo, NAMES, new SnapshotCache(
+            new InMemorySnapshotStore(), new ComputeGate(3, 8), JsonMapper.builder().build(),
+            Duration.ofHours(6), 500, Clock.systemUTC()));
 
     @Test
     void mapasDeMasAMenosConMejoresLideresConfiables() {

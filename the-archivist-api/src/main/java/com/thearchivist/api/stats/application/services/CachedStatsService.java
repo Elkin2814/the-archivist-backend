@@ -1,107 +1,106 @@
 package com.thearchivist.api.stats.application.services;
 
-import com.thearchivist.api.config.ComputeGate;
-import com.thearchivist.api.config.TtlCache;
 import com.thearchivist.api.leader.domain.models.LeaderCatalog;
+import com.thearchivist.api.snapshot.application.SnapshotCache;
+import com.thearchivist.api.snapshot.application.SnapshotCache.Query;
 import com.thearchivist.api.stats.domain.models.StatsFilter;
 import com.thearchivist.api.stats.domain.ports.in.GetStatsUseCase;
 import com.thearchivist.api.stats.domain.ports.in.StatsCacheUseCase;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.function.Supplier;
 
 /**
  * Las estadísticas de líderes cambian muy poco entre una consulta y la siguiente (son decenas de miles de partidas),
- * pero calcularlas cuesta varias consultas sobre toda la base. Esta capa guarda cada resultado
- * {@code archivist.stats.cache.ttl-seconds} (5 minutos por defecto) y lo entrega sin tocar la base de datos.
+ * pero calcularlas cuesta varias consultas sobre toda la base. Esta capa responde con el resultado guardado en
+ * {@link SnapshotCache}; el recálculo ocurre por detrás.
  * La clave es la consulta completa (filtros, líder y mínimo de partidas) y NO incluye el idioma: los nombres se
  * traducen después, en el controlador, así que cambiar de idioma no recalcula nada.
- * Con {@code ttl-seconds=0} la caché queda desactivada.
  */
 @Service
 @Primary
 public class CachedStatsService implements GetStatsUseCase, StatsCacheUseCase {
 
-    private static final Logger log = LoggerFactory.getLogger(CachedStatsService.class);
-
-    /** Qué consulta es: el tipo, los filtros, el líder (0 si no aplica) y el mínimo de partidas. */
-    private record Key(String kind, StatsFilter filter, int leaderId, long minMatches) {}
-
-    /** Se refrescan por adelantado las consultas vistas en los últimos 10 minutos. */
-    private static final Duration HOT_WINDOW = Duration.ofMinutes(10);
-    /** ...cuando ya pasó el 60 % de su tiempo de vida. */
-    private static final double REFRESH_AFTER = 0.6;
-
     private static final long DEFAULT_MIN_MATCHES = 30;
+    /** Las mismas bandas de rango y la misma ventana reciente que pide la pantalla de estadísticas de líderes. */
+    private static final int[][] RANK_BANDS = {{1, 3}, {4, 5}, {6, 7}};
+    private static final int RECENT_DAYS = 30;
 
     private final StatsService delegate;
-    private final TtlCache<Key, Object> cache;
-    private final ComputeGate gate;
+    private final SnapshotCache cache;
 
-    public CachedStatsService(StatsService delegate, ComputeGate gate,
-                              @Value("${archivist.stats.cache.ttl-seconds:300}") long ttlSeconds,
-                              @Value("${archivist.stats.cache.max-entries:2000}") int maxEntries) {
+    public CachedStatsService(StatsService delegate, SnapshotCache cache) {
         this.delegate = delegate;
-        this.gate = gate;
-        this.cache = new TtlCache<>(Duration.ofSeconds(Math.max(0, ttlSeconds)), maxEntries);
+        this.cache = cache;
     }
 
     @Override
     public LeadersReport leaders(StatsFilter filter, long minMatches) {
-        return cached(new Key("leaders", filter, 0, minMatches), () -> delegate.leaders(filter, minMatches));
+        return cache.get(leadersQuery(filter, minMatches));
     }
 
     @Override
     public PairReport matchups(StatsFilter filter, int leaderId, long minMatches) {
-        return cached(new Key("matchups", filter, leaderId, minMatches), () -> delegate.matchups(filter, leaderId, minMatches));
+        return cache.get(matchupsQuery(filter, leaderId, minMatches));
     }
 
     @Override
     public PairReport synergies(StatsFilter filter, int leaderId, long minMatches) {
-        return cached(new Key("synergies", filter, leaderId, minMatches), () -> delegate.synergies(filter, leaderId, minMatches));
+        return cache.get(synergiesQuery(filter, leaderId, minMatches));
     }
 
     @Override
     public LeaderBreakdown breakdown(StatsFilter filter, int leaderId, long minMatches) {
-        return cached(new Key("breakdown", filter, leaderId, minMatches), () -> delegate.breakdown(filter, leaderId, minMatches));
+        return cache.get(breakdownQuery(filter, leaderId, minMatches));
     }
 
     @Override
     public void warmUp() {
-        StatsFilter all = new StatsFilter(null, null, null, null, null, null, StatsFilter.DEFAULT_MIN_SECONDS);
-        int calls = 0;
-        try {
-            leaders(all, DEFAULT_MIN_MATCHES);
-            calls++;
-        } catch (RuntimeException e) {
-            log.warn("Caché de estadísticas: no se pudo precalcular la tabla de líderes: {}", e.getMessage());
+        StatsFilter all = filter(null, null, null);
+        cache.keepWarm(leadersQuery(all, DEFAULT_MIN_MATCHES));
+        Instant recent = LocalDate.now(ZoneOffset.UTC).minusDays(RECENT_DAYS).atStartOfDay().toInstant(ZoneOffset.UTC);
+        cache.keepWarm(leadersQuery(filter(null, null, recent), DEFAULT_MIN_MATCHES));
+        for (int[] band : RANK_BANDS) {
+            cache.keepWarm(leadersQuery(filter(band[0], band[1], null), DEFAULT_MIN_MATCHES));
         }
         for (LeaderCatalog leader : LeaderCatalog.values()) {
             Integer id = leader.getApiId();
             if (id == null) continue;
-            try {
-                breakdown(all, id, DEFAULT_MIN_MATCHES);
-                matchups(all, id, DEFAULT_MIN_MATCHES);
-                synergies(all, id, DEFAULT_MIN_MATCHES);
-                calls += 3;
-            } catch (RuntimeException e) {
-                log.warn("Caché de estadísticas: no se pudo precalcular {}: {}", leader.name(), e.getMessage());
-            }
+            cache.keepWarm(breakdownQuery(all, id, DEFAULT_MIN_MATCHES));
+            cache.keepWarm(matchupsQuery(all, id, DEFAULT_MIN_MATCHES));
+            cache.keepWarm(synergiesQuery(all, id, DEFAULT_MIN_MATCHES));
         }
-        log.info("Caché de estadísticas precalentada: {} consultas", calls);
     }
 
-    @Override
-    public int refreshHot() {
-        return cache.refreshHot(HOT_WINDOW, REFRESH_AFTER);
+    private static StatsFilter filter(Integer minDesignation, Integer maxDesignation, Instant from) {
+        return new StatsFilter(null, minDesignation, maxDesignation, null, null, from, StatsFilter.DEFAULT_MIN_SECONDS);
     }
 
-    @SuppressWarnings("unchecked")
-    private <T> T cached(Key key, java.util.function.Supplier<T> loader) {
-        return (T) cache.get(key, gate.guard((java.util.function.Supplier<Object>) loader));
+    private Query<LeadersReport> leadersQuery(StatsFilter filter, long minMatches) {
+        return query("leaders", LeadersReport.class, () -> delegate.leaders(filter, minMatches), filter, minMatches);
+    }
+
+    private Query<PairReport> matchupsQuery(StatsFilter filter, int leaderId, long minMatches) {
+        return query("matchups", PairReport.class, () -> delegate.matchups(filter, leaderId, minMatches),
+                filter, leaderId, minMatches);
+    }
+
+    private Query<PairReport> synergiesQuery(StatsFilter filter, int leaderId, long minMatches) {
+        return query("synergies", PairReport.class, () -> delegate.synergies(filter, leaderId, minMatches),
+                filter, leaderId, minMatches);
+    }
+
+    private Query<LeaderBreakdown> breakdownQuery(StatsFilter filter, int leaderId, long minMatches) {
+        return query("breakdown", LeaderBreakdown.class, () -> delegate.breakdown(filter, leaderId, minMatches),
+                filter, leaderId, minMatches);
+    }
+
+    private static <T> Query<T> query(String kind, Class<T> type, Supplier<T> loader, Object... args) {
+        return new Query<>(kind, Arrays.asList(args), type, loader);
     }
 }

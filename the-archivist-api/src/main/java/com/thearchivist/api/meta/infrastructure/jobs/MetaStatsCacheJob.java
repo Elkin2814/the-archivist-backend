@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.concurrent.CompletableFuture;
 
-/** Precalienta la caché del meta al arrancar (en segundo plano) y refresca cada minuto lo que se está mirando y las consultas de portada. */
+/** Mantiene listas las vistas por defecto del meta; el cálculo lo hace {@code SnapshotRefreshJob}. */
 @Component
 public class MetaStatsCacheJob {
 
@@ -42,9 +42,6 @@ public class MetaStatsCacheJob {
             fixedDelayString = "${archivist.stats.cache.refresh-ms:60000}")
     public void refresh() {
         try {
-            cache.refreshHot();
-            // Las consultas de la portada de cada pantalla se vuelven a "tocar" cada minuto: así se consideran en uso y
-            // se refrescan antes de vencer (sin esto, tras 10 minutos sin visitas la primera abría con un cálculo largo).
             if (warmOnStartup) cache.warmUp();
         } catch (RuntimeException e) {
             log.warn("No se pudo refrescar la caché del meta: {}", e.getMessage());

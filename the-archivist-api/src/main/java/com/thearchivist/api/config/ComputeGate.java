@@ -24,6 +24,7 @@ public class ComputeGate {
     }
 
     private final Semaphore turns;
+    private final int size;
     private final Duration patience;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -33,8 +34,14 @@ public class ComputeGate {
     }
 
     ComputeGate(int permits, Duration patience) {
-        this.turns = new Semaphore(Math.max(1, permits), true);
+        this.size = Math.max(1, permits);
+        this.turns = new Semaphore(size, true);
         this.patience = patience;
+    }
+
+    /** No hay ningún cálculo en curso: buen momento para trabajo de fondo. */
+    public boolean idle() {
+        return turns.availablePermits() == size;
     }
 
     public <T> Supplier<T> guard(Supplier<T> work) {

@@ -1,6 +1,9 @@
 package com.thearchivist.api.stats.application.services;
 
 import com.thearchivist.api.config.ComputeGate;
+import com.thearchivist.api.snapshot.InMemorySnapshotStore;
+import com.thearchivist.api.snapshot.application.SnapshotCache;
+import tools.jackson.databind.json.JsonMapper;
 import com.thearchivist.api.stats.domain.enums.BreakdownDimension;
 import com.thearchivist.api.stats.domain.models.BreakdownRow;
 import com.thearchivist.api.stats.domain.models.LeaderRow;
@@ -16,6 +19,8 @@ import com.thearchivist.api.stats.domain.ports.in.GetStatsUseCase.PairReport;
 import com.thearchivist.api.stats.domain.ports.out.StatsRepositoryPort;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -145,7 +150,9 @@ class StatsServiceTest {
             public List<PairRow> synergies(StatsFilter f, int leaderId) { return List.of(); }
             public List<BreakdownRow> breakdown(StatsFilter f, int leaderId, BreakdownDimension d) { return List.of(); }
         };
-        CachedStatsService cached = new CachedStatsService(new StatsService(counting), new ComputeGate(3, 8), 300, 100);
+        SnapshotCache cache = new SnapshotCache(new InMemorySnapshotStore(), new ComputeGate(3, 8),
+                JsonMapper.builder().build(), Duration.ofHours(6), 500, Clock.systemUTC());
+        CachedStatsService cached = new CachedStatsService(new StatsService(counting), cache);
 
         cached.matchups(FILTER, 1, 30);
         cached.matchups(FILTER, 1, 30);
@@ -154,8 +161,12 @@ class StatsServiceTest {
         cached.matchups(new StatsFilter(null, null, null, 3, null, null, 120), 1, 30);   // otro filtro: otra consulta
         assertEquals(3, samples[0]);
 
-        // El precalentamiento deja listas las vistas por defecto: después, abrirlas no toca la base.
+        // El precalentamiento apunta las vistas por defecto y el recálculo de fondo las llena: después, abrirlas no
+        // toca la base.
         cached.warmUp();
+        assertEquals(3, samples[0], "apuntar no calcula nada");
+        while (cache.refreshOne()) { }
+        assertEquals(0, cache.missing());
         int afterWarm = samples[0];
         cached.leaders(FILTER, 30);
         cached.breakdown(FILTER, 5, 30);

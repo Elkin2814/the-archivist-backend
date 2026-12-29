@@ -12,9 +12,8 @@ import org.springframework.stereotype.Component;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Mantiene al día la caché de estadísticas de líderes: al arrancar precalcula las vistas por defecto (en segundo
- * plano, sin retrasar el arranque) y cada minuto refresca las consultas que alguien miró hace poco, para que nadie
- * espere un cálculo largo mientras explora los líderes.
+ * Mantiene listas las vistas por defecto de los líderes: al arrancar (en segundo plano) y cada minuto las marca como en
+ * uso, para que se sigan recalculando aunque nadie las haya abierto. El cálculo lo hace {@code SnapshotRefreshJob}.
  */
 @Component
 public class StatsCacheJob {
@@ -46,8 +45,7 @@ public class StatsCacheJob {
             fixedDelayString = "${archivist.stats.cache.refresh-ms:60000}")
     public void refresh() {
         try {
-            int refreshed = cache.refreshHot();
-            if (refreshed > 0) log.debug("Caché de estadísticas: {} consultas refrescadas", refreshed);
+            if (warmOnStartup) cache.warmUp();
         } catch (RuntimeException e) {
             log.warn("No se pudo refrescar la caché de estadísticas: {}", e.getMessage());
         }

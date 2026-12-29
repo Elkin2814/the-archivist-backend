@@ -1,7 +1,5 @@
 package com.thearchivist.api.meta.application.services;
 
-import com.thearchivist.api.config.ComputeGate;
-import com.thearchivist.api.config.TtlCache;
 import com.thearchivist.api.leader.domain.enums.Faction;
 import com.thearchivist.api.leader.domain.models.LeaderCatalog;
 import com.thearchivist.api.meta.domain.models.MetaDimension;
@@ -12,12 +10,12 @@ import com.thearchivist.api.meta.domain.ports.out.MetaStatsRepositoryPort;
 import com.thearchivist.api.metadata.domain.models.ObjectKind;
 import com.thearchivist.api.metadata.domain.ports.in.GetObjectNamesUseCase;
 import com.thearchivist.api.metadata.domain.services.PowerKeys;
+import com.thearchivist.api.snapshot.application.SnapshotCache;
+import com.thearchivist.api.snapshot.application.SnapshotCache.Query;
 import com.thearchivist.api.stats.domain.models.StatsFilter;
 import com.thearchivist.api.stats.domain.models.WinRate;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -32,8 +30,8 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * Arma los informes del meta a partir de conteos. Cada informe se guarda en memoria
- * {@code archivist.stats.cache.ttl-seconds} (igual que las estadísticas de líderes): son consultas sobre toda la base.
+ * Arma los informes del meta a partir de conteos. Son consultas sobre toda la base: cada informe se sirve desde
+ * {@link SnapshotCache} y se recalcula por detrás.
  */
 @Service
 public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase {
@@ -47,40 +45,49 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
 
     private final MetaStatsRepositoryPort repository;
     private final GetObjectNamesUseCase objectNames;
-    private final TtlCache<List<Object>, Object> cache;
-    private final ComputeGate gate;
+    private final SnapshotCache cache;
 
-    public MetaStatsService(MetaStatsRepositoryPort repository, GetObjectNamesUseCase objectNames, ComputeGate gate,
-                            @Value("${archivist.stats.cache.ttl-seconds:300}") long ttlSeconds) {
+    public MetaStatsService(MetaStatsRepositoryPort repository, GetObjectNamesUseCase objectNames, SnapshotCache cache) {
         this.repository = repository;
         this.objectNames = objectNames;
-        this.gate = gate;
-        this.cache = new TtlCache<>(Duration.ofSeconds(Math.max(0, ttlSeconds)), 500);
+        this.cache = cache;
     }
 
     @Override
     public Overview overview() {
-        return cached(() -> {
+        return cache.get(overviewQuery());
+    }
+
+    private Query<Overview> overviewQuery() {
+        return query("overview", Overview.class, () -> {
             MetaRows.OverviewRow o = repository.overview();
             List<Activity> activity = repository.matchesPerDay(30).stream()
                     .map(d -> new Activity(d.day(), d.matches())).toList();
             return new Overview(o.matches(), o.participants(), o.trackedPlayers(), o.newest(), o.last7Days(),
                     o.previous7Days(), activity);
-        }, "overview");
+        });
     }
 
     @Override
     public MapsReport maps(StatsFilter filter, long minMatches) {
-        return cached(() -> {
+        return cache.get(mapsQuery(filter, minMatches));
+    }
+
+    private Query<MapsReport> mapsQuery(StatsFilter filter, long minMatches) {
+        return query("maps", MapsReport.class, () -> {
             List<GroupLine> maps = lines(filter, MetaDimension.MAP, minMatches);
             long total = maps.stream().mapToLong(GroupLine::matches).sum();
             return new MapsReport(total, minMatches, overallFaction(filter, minMatches), maps);
-        }, "maps", filter, minMatches);
+        }, filter, minMatches);
     }
 
     @Override
     public ModesReport modes(StatsFilter filter, long minMatches) {
-        return cached(() -> {
+        return cache.get(modesQuery(filter, minMatches));
+    }
+
+    private Query<ModesReport> modesQuery(StatsFilter filter, long minMatches) {
+        return query("modes", ModesReport.class, () -> {
             List<GroupLine> modes = lines(filter, MetaDimension.GAME_MODE, minMatches);
             List<GroupLine> sizes = lines(filter, MetaDimension.TEAM_SIZE, minMatches);
             sizes = sizes.stream().sorted(Comparator.comparing(GroupLine::key)).toList();
@@ -94,12 +101,16 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
                     .toList();
             long total = modes.stream().mapToLong(GroupLine::matches).sum();
             return new ModesReport(total, minMatches, modes, sizes, playlists, durations);
-        }, "modes", filter, minMatches);
+        }, filter, minMatches);
     }
 
     @Override
     public PowersReport powers(StatsFilter filter, Integer leaderId, long minMatches) {
-        return cached(() -> {
+        return cache.get(powersQuery(filter, leaderId, minMatches));
+    }
+
+    private Query<PowersReport> powersQuery(StatsFilter filter, Integer leaderId, long minMatches) {
+        return query("powers", PowersReport.class, () -> {
             Map<Integer, MetaRows.GroupLeaderRow> leaders = new HashMap<>();
             for (MetaRows.GroupLeaderRow r : repository.groupLeaders(filter, MetaDimension.ALL)) leaders.put(r.leaderId(), r);
             // Fuera los efectos internos del juego (pulsos, bonificaciones): el jugador no los lanza.
@@ -127,7 +138,7 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
             lines.sort(Comparator.comparingInt(PowerLine::leaderId)
                     .thenComparing(Comparator.comparingLong(PowerLine::users).reversed()));
             return new PowersReport(minMatches, lines);
-        }, "powers", filter, leaderId, minMatches);
+        }, filter, leaderId, minMatches);
     }
 
     /** La Metadata nombra cada nivel de un poder: sirve el de cualquiera de ellos. */
@@ -137,7 +148,11 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
 
     @Override
     public SynergyReport synergy(StatsFilter filter, long minMatches) {
-        return cached(() -> {
+        return cache.get(synergyQuery(filter, minMatches));
+    }
+
+    private Query<SynergyReport> synergyQuery(StatsFilter filter, long minMatches) {
+        return query("synergy", SynergyReport.class, () -> {
             List<ComboLine> duos = repository.duos(filter, false, minMatches).stream()
                     .map(r -> combo(r, minMatches))
                     .sorted(BY_LOW)
@@ -159,12 +174,16 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
                     .ifPresent(best -> byMap.add(new MapCombo(map, best, rows.size()))));
             byMap.sort(Comparator.comparing(MapCombo::mapId));
             return new SynergyReport(minMatches, duos, trios, byMap);
-        }, "synergy", filter, minMatches);
+        }, filter, minMatches);
     }
 
     @Override
     public RankDistribution rankDistribution(UUID playlistId, int days) {
-        return cached(() -> {
+        return cache.get(ranksQuery(playlistId, days));
+    }
+
+    private Query<RankDistribution> ranksQuery(UUID playlistId, int days) {
+        return query("ranks", RankDistribution.class, () -> {
             Instant since = Instant.now().minus(days, ChronoUnit.DAYS);
             Map<Integer, List<MetaRows.RankSlotRow>> byDesignation = repository.rankSlots(playlistId, since).stream()
                     .collect(Collectors.groupingBy(MetaRows.RankSlotRow::designation));
@@ -184,12 +203,16 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
             });
             lines.sort(Comparator.comparingInt(DesignationSlots::designation));
             return new RankDistribution(playlistId, days, total, lines);
-        }, "ranks", playlistId, days);
+        }, playlistId, days);
     }
 
     @Override
     public Records records(UUID playlistId, int days, int limit) {
-        return cached(() -> {
+        return cache.get(recordsQuery(playlistId, days, limit));
+    }
+
+    private Query<Records> recordsQuery(UUID playlistId, int days, int limit) {
+        return query("records", Records.class, () -> {
             Instant since = Instant.now().minus(days, ChronoUnit.DAYS);
             List<RecordGroup<MatchRecord>> matches = MATCH_RECORDS.stream()
                     .map(kind -> new RecordGroup<>(kind, repository
@@ -205,23 +228,21 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
                             .toList()))
                     .toList();
             return new Records(playlistId, days, matches, players);
-        }, "records", playlistId, days, limit);
+        }, playlistId, days, limit);
     }
 
     @Override
     public void warmUp() {
         StatsFilter all = new StatsFilter(null, null, null, null, null, null, StatsFilter.DEFAULT_MIN_SECONDS);
-        overview();
-        maps(all, DEFAULT_MIN_MATCHES);
-        modes(all, DEFAULT_MIN_MATCHES);
-        synergy(all, DEFAULT_MIN_MATCHES);
-        rankDistribution(null, 30);
-        records(null, 90, 5);
-    }
-
-    @Override
-    public int refreshHot() {
-        return cache.refreshHot(Duration.ofMinutes(10), 0.6);
+        cache.keepWarm(overviewQuery());
+        cache.keepWarm(mapsQuery(all, DEFAULT_MIN_MATCHES));
+        cache.keepWarm(modesQuery(all, DEFAULT_MIN_MATCHES));
+        cache.keepWarm(synergyQuery(all, DEFAULT_MIN_MATCHES));
+        cache.keepWarm(ranksQuery(null, 30));
+        cache.keepWarm(recordsQuery(null, 90, 5));
+        for (LeaderCatalog leader : LeaderCatalog.values()) {
+            if (leader.getApiId() != null) cache.keepWarm(powersQuery(all, leader.getApiId(), DEFAULT_MIN_MATCHES));
+        }
     }
 
     // --- piezas comunes ---
@@ -289,8 +310,7 @@ public class MetaStatsService implements MetaStatsUseCase, MetaStatsCacheUseCase
         return Math.round(v * 10.0) / 10.0;
     }
 
-    @SuppressWarnings("unchecked")
-    private <T> T cached(Supplier<T> loader, Object... key) {
-        return (T) cache.get(Arrays.asList(key), gate.guard((Supplier<Object>) loader));
+    private static <T> Query<T> query(String kind, Class<T> type, Supplier<T> loader, Object... args) {
+        return new Query<>(kind, Arrays.asList(args), type, loader);
     }
 }
